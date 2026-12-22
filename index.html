@@ -15,6 +15,11 @@
     button, select { padding: 0.5em 1em; font-size: 1em; border: none; background: #4A90E2; color: white; cursor: pointer; border-radius: 5px; }
     #charCount { margin-left: auto; font-size: 0.9em; color: #555; }
   </style>
+  <link rel="icon" href="icon.png">
+  <link rel="apple-touch-icon" href="icon.png">
+  <meta name="theme-color" content="#4A90E2">
+  <!-- Capacitor(Android)環境でのみ有効なネイティブ用シム。通常ブラウザでは何もしない -->
+  <script src="native-shim.js"></script>
 </head>
 <body>
   <header>言の葉エディタ</header>
@@ -79,19 +84,43 @@ function share() {
 }
 
 async function loadFile() {
-  try {
-    const [fileHandle] = await window.showOpenFilePicker({
-      types: [{ description: 'テキストファイル', accept: { 'text/plain': ['.txt'] }}],
-      excludeAcceptAllOption: true,
-      multiple: false
-    });
-    const file = await fileHandle.getFile();
-    const text = await file.text();
-    input.value = text;
-    wrapLines();
-  } catch (err) {
-    console.error(err);
+  const isNative = !!(window.Capacitor && typeof window.Capacitor.isNativePlatform === 'function' && window.Capacitor.isNativePlatform());
+  if (!isNative && typeof window.showOpenFilePicker === 'function') {
+    try {
+      const [fileHandle] = await window.showOpenFilePicker({
+        types: [{ description: 'テキストファイル', accept: { 'text/plain': ['.txt'] }}],
+        excludeAcceptAllOption: true,
+        multiple: false
+      });
+      const file = await fileHandle.getFile();
+      const text = await file.text();
+      input.value = text;
+      wrapLines();
+    } catch (err) {
+      console.error(err);
+    }
+    return;
   }
+  // Android WebViewなど showOpenFilePicker が無い環境向けフォールバック
+  const picker = document.createElement('input');
+  picker.type = 'file';
+  picker.accept = '.txt,text/plain';
+  picker.style.display = 'none';
+  picker.addEventListener('change', async () => {
+    const file = picker.files && picker.files[0];
+    picker.remove();
+    if (!file) return;
+    try {
+      const text = await file.text();
+      input.value = text;
+      wrapLines();
+    } catch (err) {
+      console.error(err);
+    }
+  });
+  picker.addEventListener('cancel', () => picker.remove());
+  document.body.appendChild(picker);
+  picker.click();
 }
 
 function download() {
@@ -106,5 +135,30 @@ if ('serviceWorker' in navigator) {
 }
 
   </script>
+
+<script>
+/* 連携先から ?text= で送られた文章を受け取る（Web版用。Android版はnative-shim.jsが受ける） */
+(function () {
+  try {
+    var params = new URLSearchParams(window.location.search);
+    var text = params.get('text');
+    if (text === null) return;
+    if (text) {
+      var el = document.getElementById('input');
+      if (el) {
+        el.value = text;
+        el.dispatchEvent(new Event('input', { bubbles: true }));
+        if (typeof window.wrapLines === 'function') window.wrapLines();
+      }
+    }
+    /* 再読み込みで古い文章に上書きされないよう、URLからパラメータを消す */
+    params.delete('text');
+    var query = params.toString();
+    history.replaceState(null, '', window.location.pathname +
+      (query ? '?' + query : '') + window.location.hash);
+  } catch (e) { /* パラメータが読めない環境では何もしない */ }
+})();
+
+</script>
 </body>
 </html>
